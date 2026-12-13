@@ -15,10 +15,18 @@ const AUDIO_PATHS = {
 
 const EXTERIOR_CUTOFF_HZ = 18000;
 const INTERIOR_CUTOFF_HZ = 2200;
-const AMBIENCE_GAIN = 0.22;
-const START_GAIN = 0.9;
-const IDLE_GAIN = 0.75;
-const IDLE_HOLD_DUCK_GAIN = 0.12;
+const POP_EXTERIOR_CUTOFF_HZ = 20000;
+const POP_INTERIOR_CUTOFF_HZ = 5500;
+const POP_BUS_GAIN = 1.45;
+const POP_SLAPBACK_SEND = 0.3;
+const POP_SLAPBACK_DELAY_SEC = 0.058;
+const POP_SLAPBACK_FEEDBACK = 0.22;
+const AMBIENCE_OFF_GAIN = 0.06;
+const AMBIENCE_RUNNING_GAIN = 0.025;
+const AMBIENCE_DUCK_RAMP_SEC = 0.4;
+const START_GAIN = 0.95;
+const IDLE_GAIN = 1.15;
+const IDLE_HOLD_DUCK_GAIN = 0.14;
 const REV_GAIN = 1.0;
 const REV_ATTACK_SEC = 0.08;
 const REV_RELEASE_SEC = 0.22;
@@ -40,24 +48,6 @@ function createPopDistortionCurve(amount = 28): Float32Array<ArrayBuffer> {
 }
 
 /**
- * Generates a short procedural concrete-garage impulse response (0.42s) for subtle pop reverb.
- */
-function createGarageReverbImpulse(ctx: AudioContext): AudioBuffer {
-  const duration = 0.42;
-  const length = Math.floor(ctx.sampleRate * duration);
-  const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
-  for (let ch = 0; ch < 2; ch++) {
-    const data = impulse.getChannelData(ch);
-    for (let i = 0; i < length; i++) {
-      const t = i / length;
-      const decay = Math.pow(1 - t, 3.2);
-      data[i] = (Math.random() * 2 - 1) * decay;
-    }
-  }
-  return impulse;
-}
-
-/**
  * Pure Web Audio API VR38DETT Engine Sound Synthesizer & Mixer Singleton:
  * - Zero HTML <audio> tags (gapless AudioBuffer looping & zero-latency triggers)
  * - Seamless 0.8s cold-start -> idle crossfade
@@ -76,11 +66,13 @@ class GtrAudioEngine {
   private analyser: AnalyserNode | null = null;
   private freqBins: Uint8Array<ArrayBuffer> | null = null;
 
-  // Procedural exhaust pop synth assets (built once per AudioContext)
+  // Dedicated high-headroom Exhaust Pop Bus (bypasses 2200 Hz cabin lowpass -> 5500/20000 Hz + Compressor + Slapback)
+  private popBusGain: GainNode | null = null;
+  private popLowpassFilter: BiquadFilterNode | null = null;
+  private popCompressor: DynamicsCompressorNode | null = null;
+  private popSlapbackSend: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private popDriveCurve: Float32Array<ArrayBuffer> | null = null;
-  private popReverbConvolver: ConvolverNode | null = null;
-  private popReverbSend: GainNode | null = null;
 
   private buffers: Partial<Record<keyof typeof AUDIO_PATHS, AudioBuffer>> = {};
   private loadPromise: Promise<void> | null = null;
@@ -145,6 +137,20 @@ class GtrAudioEngine {
   private setState(next: EngineAudioState): void {
     if (this.state === next) return;
     this.state = next;
+
+    // Auto-duck garage ambience when engine runs (0.06 OFF -> 0.025 STARTING/IDLE/REVVING over 0.4s)
+    if (this.ctx && this.ambienceGain) {
+      const now = this.ctx.currentTime;
+      const targetAmbGain =
+        next === "OFF" ? AMBIENCE_OFF_GAIN : AMBIENCE_RUNNING_GAIN;
+      this.ambienceGain.gain.cancelScheduledValues(now);
+      this.ambienceGain.gain.setValueAtTime(this.ambienceGain.gain.value, now);
+      this.ambienceGain.gain.linearRampToValueAtTime(
+        targetAmbGain,
+        now + AMBIENCE_DUCK_RAMP_SEC
+      );
+    }
+
     this.stateListeners.forEach((cb) => cb(next));
   }
 
@@ -208,9 +214,10 @@ class GtrAudioEngine {
       master.connect(ctx.destination);
       this.masterGain = master;
 
-      // Garage ambience path (bypasses engine lowpass so concrete room hum stays spacious)
+      // Garage ambience path (subtle background room tone: 0.06 when OFF, auto-ducks to 0.025 when engine runs)
       const ambGain = ctx.createGain();
-      ambGain.gain.value = AMBIENCE_GAIN;
+      ambGain.gain.value =
+        this.state === "OFF" ? AMBIENCE_OFF_GAIN : AMBIENCE_RUNNING_GAIN;
       ambGain.connect(master);
       this.ambienceGain = ambGain;
 
@@ -233,13 +240,48 @@ class GtrAudioEngine {
       filter.connect(analyser);
       analyser.connect(master);
 
-      // Subtle procedural concrete-garage reverb send for exhaust backfire pops
-      const convolver = ctx.createConvolver();
-      convolver.buffer = createGarageReverbImpulse(ctx);
-      const reverbSend = ctx.createGain();
-      reverbSend.gain.value = 0.26;
-      reverbSend.connect(convolver);
-      convolver.connect(engineBus);
+      // Dedicated Exhaust Pop Bus:
+      // popBusGain (1.45) -> popLowpassFilter (5500 Hz cabin / 20000 Hz exterior) -> DynamicsCompressor -> analyser
+      // + 30% slapback send -> DelayNode (0.058s, feedback 0.22) -> popCompressor
+      const popBus = ctx.createGain();
+      popBus.gain.value = POP_BUS_GAIN;
+
+      const popFilter = ctx.createBiquadFilter();
+      popFilter.type = "lowpass";
+      popFilter.frequency.value = this.isInterior
+        ? POP_INTERIOR_CUTOFF_HZ
+        : POP_EXTERIOR_CUTOFF_HZ;
+      popFilter.Q.value = 0.7;
+
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.setValueAtTime(-12, ctx.currentTime);
+      compressor.knee.setValueAtTime(12, ctx.currentTime);
+      compressor.ratio.setValueAtTime(6, ctx.currentTime);
+      compressor.attack.setValueAtTime(0.002, ctx.currentTime);
+      compressor.release.setValueAtTime(0.12, ctx.currentTime);
+
+      popBus.connect(popFilter);
+      popFilter.connect(compressor);
+      compressor.connect(analyser);
+
+      // Underground Concrete Slapback Delay (30% wet, 0.058s delay, 0.22 feedback)
+      const slapSend = ctx.createGain();
+      slapSend.gain.value = POP_SLAPBACK_SEND;
+      const slapDelay = ctx.createDelay(0.25);
+      slapDelay.delayTime.setValueAtTime(POP_SLAPBACK_DELAY_SEC, ctx.currentTime);
+      const slapFeedback = ctx.createGain();
+      slapFeedback.gain.value = POP_SLAPBACK_FEEDBACK;
+      const slapTone = ctx.createBiquadFilter();
+      slapTone.type = "bandpass";
+      slapTone.frequency.value = 1150;
+      slapTone.Q.value = 0.65;
+
+      popFilter.connect(slapSend);
+      slapSend.connect(slapDelay);
+      slapDelay.connect(slapTone);
+      slapTone.connect(compressor);
+      slapTone.connect(slapFeedback);
+      slapFeedback.connect(slapDelay);
 
       // Pre-build 0.35s white noise buffer for zero-allocation pop synthesis
       const noiseLen = Math.floor(ctx.sampleRate * 0.35);
@@ -253,10 +295,12 @@ class GtrAudioEngine {
       this.lowpassFilter = filter;
       this.analyser = analyser;
       this.freqBins = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+      this.popBusGain = popBus;
+      this.popLowpassFilter = popFilter;
+      this.popCompressor = compressor;
+      this.popSlapbackSend = slapSend;
       this.noiseBuffer = noiseBuf;
-      this.popDriveCurve = createPopDistortionCurve(30);
-      this.popReverbConvolver = convolver;
-      this.popReverbSend = reverbSend;
+      this.popDriveCurve = createPopDistortionCurve(36);
     }
 
     if (this.ctx.state === "suspended") {
@@ -331,19 +375,38 @@ class GtrAudioEngine {
 
   public setInteriorAcoustic(isInterior: boolean): void {
     this.isInterior = isInterior;
-    if (!this.ctx || !this.lowpassFilter) return;
+    if (!this.ctx) return;
 
     const now = this.ctx.currentTime;
-    const targetHz = isInterior ? INTERIOR_CUTOFF_HZ : EXTERIOR_CUTOFF_HZ;
-    this.lowpassFilter.frequency.cancelScheduledValues(now);
-    this.lowpassFilter.frequency.setValueAtTime(
-      this.lowpassFilter.frequency.value,
-      now
-    );
-    this.lowpassFilter.frequency.exponentialRampToValueAtTime(
-      targetHz,
-      now + 0.25
-    );
+
+    if (this.lowpassFilter) {
+      const targetHz = isInterior ? INTERIOR_CUTOFF_HZ : EXTERIOR_CUTOFF_HZ;
+      this.lowpassFilter.frequency.cancelScheduledValues(now);
+      this.lowpassFilter.frequency.setValueAtTime(
+        this.lowpassFilter.frequency.value,
+        now
+      );
+      this.lowpassFilter.frequency.exponentialRampToValueAtTime(
+        targetHz,
+        now + 0.25
+      );
+    }
+
+    // Separate pop bus lowpass: 5500 Hz inside cabin (keeps crack & bass punch), 20000 Hz exterior
+    if (this.popLowpassFilter) {
+      const popTargetHz = isInterior
+        ? POP_INTERIOR_CUTOFF_HZ
+        : POP_EXTERIOR_CUTOFF_HZ;
+      this.popLowpassFilter.frequency.cancelScheduledValues(now);
+      this.popLowpassFilter.frequency.setValueAtTime(
+        this.popLowpassFilter.frequency.value,
+        now
+      );
+      this.popLowpassFilter.frequency.exponentialRampToValueAtTime(
+        popTargetHz,
+        now + 0.22
+      );
+    }
   }
 
   private clearPopScheduler(): void {
@@ -494,96 +557,87 @@ class GtrAudioEngine {
   }
 
   /**
-   * Synthesizes a single organic racing exhaust backfire pop into engineBus:
-   * - Bandpass-filtered white-noise crack (650–1400 Hz)
-   * - Punchy low-end sine thump drop (120 Hz -> 38 Hz)
-   * - Soft WaveShaper drive + subtle garage reverb send
-   * Emits 1:1 `onExhaustPop(pipeIndex, intensity)` callback for ExhaustFlames.tsx.
+   * 3-Layer Real-Time Exhaust Pop Synthesis (`triggerExhaustPopSound`):
+   *  a) Sub-Bass Gunshot Thump: Triangle Osc sweeping 165 Hz -> 34 Hz in 0.085s through WaveShaper overdrive
+   *  b) Sharp Exhaust Crack: White-noise buffer -> Bandpass (1200–2600 Hz, Q 1.1), 0.002s attack, 0.065–0.11s decay
+   *  c) Underground Concrete Slapback: Routed via popBusGain (1.45) -> 30% 0.058s DelayNode (feedback 0.22) -> Compressor
+   * Always pairs `setValueAtTime` before `exponentialRampToValueAtTime` and emits 1:1 `onExhaustPop`.
    */
-  private triggerExhaustPop(): void {
-    if (!this.isRevHolding || !this.ctx || !this.engineBus || !this.noiseBuffer) {
+  private triggerExhaustPopSound(): void {
+    if (!this.isRevHolding || !this.ctx || !this.popBusGain || !this.noiseBuffer) {
       return;
     }
 
     const ctx = this.ctx;
     const now = ctx.currentTime;
-    const intensity = 0.72 + Math.random() * 0.28;
+    const intensity = 0.76 + Math.random() * 0.24;
 
-    // Pick a random quad exhaust pipe avoiding immediate back-to-back repeats
+    // Select quad titanium pipe avoiding immediate duplicate
     let pipeIndex = Math.floor(Math.random() * 4);
     if (pipeIndex === this.lastPopPipe) {
       pipeIndex = (pipeIndex + 1 + Math.floor(Math.random() * 2)) % 4;
     }
     this.lastPopPipe = pipeIndex;
 
-    // 1. Short white-noise crack through bandpass filter (650 – 1400 Hz)
-    const noiseSrc = ctx.createBufferSource();
-    noiseSrc.buffer = this.noiseBuffer;
-
-    const bandpass = ctx.createBiquadFilter();
-    bandpass.type = "bandpass";
-    bandpass.frequency.setValueAtTime(650 + Math.random() * 750, now);
-    bandpass.Q.setValueAtTime(1.6 + Math.random() * 1.4, now);
-
-    const noiseGain = ctx.createGain();
-    const crackDur = 0.055 + Math.random() * 0.05;
-    noiseGain.gain.setValueAtTime(0.001, now);
-    noiseGain.gain.exponentialRampToValueAtTime(0.62 * intensity, now + 0.006);
-    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + crackDur);
-
-    noiseSrc.connect(bandpass);
-    bandpass.connect(noiseGain);
-
-    // 2. Punchy low-end sine drop (120 Hz -> 38 Hz) for exhaust chest-thump
+    // Layer A: Sub-Bass Gunshot Thump (Triangle 165 Hz -> 34 Hz in 0.085s + WaveShaper overdrive)
     const osc = ctx.createOscillator();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(115 + Math.random() * 18, now);
-    osc.frequency.exponentialRampToValueAtTime(38, now + 0.085);
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(165, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.085);
 
     const oscGain = ctx.createGain();
     oscGain.gain.setValueAtTime(0.001, now);
-    oscGain.gain.linearRampToValueAtTime(0.55 * intensity, now + 0.007);
+    oscGain.gain.linearRampToValueAtTime(0.92 * intensity, now + 0.003);
     oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
 
-    osc.connect(oscGain);
-
-    // 3. Mild WaveShaper distortion + blend into engineBus & subtle garage reverb
     const shaper = ctx.createWaveShaper();
     if (this.popDriveCurve) {
       shaper.curve = this.popDriveCurve;
     }
     shaper.oversample = "2x";
 
-    const popOutGain = ctx.createGain();
-    popOutGain.gain.value = 0.72;
+    osc.connect(shaper);
+    shaper.connect(oscGain);
+    oscGain.connect(this.popBusGain);
 
-    noiseGain.connect(shaper);
-    oscGain.connect(shaper);
-    shaper.connect(popOutGain);
-    popOutGain.connect(this.engineBus);
-    if (this.popReverbSend) {
-      popOutGain.connect(this.popReverbSend);
-    }
+    // Layer B: Sharp Exhaust Crack (White Noise -> Bandpass 1200–2600 Hz, Q 1.1, 0.002s attack, 0.065–0.11s decay)
+    const noiseSrc = ctx.createBufferSource();
+    noiseSrc.buffer = this.noiseBuffer;
 
-    noiseSrc.start(now, Math.random() * 0.12, crackDur + 0.02);
+    const bandpass = ctx.createBiquadFilter();
+    bandpass.type = "bandpass";
+    bandpass.frequency.setValueAtTime(1200 + Math.random() * 1400, now);
+    bandpass.Q.setValueAtTime(1.1, now);
+
+    const crackDecay = 0.065 + Math.random() * 0.045;
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.001, now);
+    noiseGain.gain.linearRampToValueAtTime(1.0 * intensity, now + 0.002);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + crackDecay);
+
+    noiseSrc.connect(bandpass);
+    bandpass.connect(noiseGain);
+    noiseGain.connect(this.popBusGain);
+
+    noiseSrc.start(now, Math.random() * 0.14, crackDecay + 0.02);
     osc.start(now);
     osc.stop(now + 0.11);
 
-    // Emit 1:1 visual flame pop impulse
+    // Emit 1:1 visual exhaust flame impulse
     this.emitExhaustPop(pipeIndex, intensity);
   }
 
   /**
-   * Tight randomized exhaust pop scheduler (140ms – 340ms) active ONLY while rev hold is pressed.
+   * Strict hold-gated staccato/double-pop scheduler (105ms – 270ms) active ONLY while isRevHolding === true.
    */
   private scheduleNextExhaustPop(initialDelayMs?: number): void {
     this.clearPopScheduler();
     if (!this.isRevHolding) return;
 
-    const delayMs = initialDelayMs ?? 140 + Math.random() * 200; // 140ms – 340ms
+    const delayMs = initialDelayMs ?? 105 + Math.random() * 165; // 105ms – 270ms
     this.popSchedulerTimer = setTimeout(() => {
       if (!this.isRevHolding) return;
-      this.triggerExhaustPop();
+      this.triggerExhaustPopSound();
       this.scheduleNextExhaustPop();
     }, delayMs);
   }

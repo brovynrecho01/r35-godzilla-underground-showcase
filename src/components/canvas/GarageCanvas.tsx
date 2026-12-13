@@ -192,6 +192,7 @@ export default function GarageCanvas({
             isEngineBayVisible={isEngineBayVisible}
             isCabinLightActive={isCabinLightActive}
             showFloorOverlays={isShadowBaked}
+            isLowTier={profile.tier === "LOW"}
             flameSparkCount={profile.flameSparkCount}
             flameQuality={profile.flameQuality}
             onDriverEyeDetected={handleDriverEyeDetected}

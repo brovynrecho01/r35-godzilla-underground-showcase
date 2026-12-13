@@ -16,6 +16,7 @@ import CockpitInterior, {
 } from "./CockpitInterior";
 import EngineBay from "./EngineBay";
 import ExhaustFlames from "./ExhaustFlames";
+import VehicleLights, { evaluateXenonHidRamp } from "./VehicleLights";
 
 /**
  * Toggle between architectural R35 placeholder (`false`)
@@ -137,6 +138,8 @@ export interface CarModelProps {
   isCabinLightActive?: boolean;
   /** Delays showing floor glow & tire AO until ContactShadows finishes its 1-frame bake */
   showFloorOverlays?: boolean;
+  /** Mobile LOW tier uses 1 shared center Xenon SpotLight for high FPS */
+  isLowTier?: boolean;
   /** Adaptive max spark particles for ExhaustFlames (60 HIGH / 35 MEDIUM / 20 LOW) */
   flameSparkCount?: number;
   /** Adaptive FBM noise octave quality for ExhaustFlames (1.0 HIGH/MED / 0.0 LOW) */
@@ -662,6 +665,7 @@ function RealCarModel({
   isEngineBayVisible = true,
   isCabinLightActive = true,
   showFloorOverlays = true,
+  isLowTier = false,
   flameSparkCount = 60,
   flameQuality = 1.0,
   onDriverEyeDetected,
@@ -674,6 +678,9 @@ function RealCarModel({
   const chassisVibRef = useRef<THREE.Group>(null);
   const hoodOpacityRef = useRef(1.0);
   const engineStateRef = useRef(engineState);
+  const lightOnElapsedRef = useRef(0);
+  const xenonEmitterLevelRef = useRef(0);
+  const tailEmitterLevelRef = useRef(0);
 
   useEffect(() => {
     engineStateRef.current = engineState;
@@ -689,7 +696,7 @@ function RealCarModel({
     const carbonTex = createCarbonFiberTextures(22, 22);
     const alcantaraTex = createLeatherAlcantaraTextures("alcantara", 18, 18);
 
-    // 1. Glossy Jet Black Main Body
+    // 1. Glossy Jet Black Main Body (DoubleSide prevents backface see-through from inside cabin)
     const jetBlackBodyMat = new THREE.MeshPhysicalMaterial({
       name: "nismo_jet_black_body",
       color: "#050507",
@@ -698,6 +705,7 @@ function RealCarModel({
       clearcoat: 1.0,
       clearcoatRoughness: 0.04,
       envMapIntensity: 1.8,
+      side: THREE.DoubleSide,
     });
 
     // 2. Glossy Nismo Red Livery Accent
@@ -709,9 +717,10 @@ function RealCarModel({
       clearcoat: 1.0,
       clearcoatRoughness: 0.06,
       envMapIntensity: 1.6,
+      side: THREE.DoubleSide,
     });
 
-    // 3. Carbon Fiber 2x2 Twill Weave (Hood, Front Lip, Rear Diffuser, Rear Wing)
+    // 3. Carbon Fiber 2x2 Twill Weave (Hood, Front Lip, Roof, Rear Diffuser, Rear Wing — DoubleSide anti-see-through)
     const carbonFiberMat = new THREE.MeshPhysicalMaterial({
       name: "nismo_carbon_2x2_twill",
       color: "#ffffff",
@@ -726,6 +735,7 @@ function RealCarModel({
       clearcoat: 1.0,
       clearcoatRoughness: 0.08,
       envMapIntensity: 1.75,
+      side: THREE.DoubleSide,
     });
 
     // 3b. Dedicated Carbon Ghost X-Ray Hood Material (smoothly transitions opacity 1.0 -> 0.14)
@@ -912,11 +922,13 @@ function RealCarModel({
             const emissiveClone = origMat.clone() as THREE.MeshStandardMaterial;
             emissiveClone.toneMapped = false;
             if (currentIdx === 12 || /taillight/i.test(matName)) {
-              emissiveClone.emissive = new THREE.Color("#FF0022");
-              emissiveClone.emissiveIntensity = 3.5;
+              emissiveClone.name = "nismo_taillight_emitter";
+              emissiveClone.emissive = new THREE.Color("#FF0018");
+              emissiveClone.emissiveIntensity = 0;
             } else {
-              emissiveClone.emissive = new THREE.Color("#E8F6FF");
-              emissiveClone.emissiveIntensity = 2.6;
+              emissiveClone.name = "nismo_headlight_emitter";
+              emissiveClone.emissive = new THREE.Color("#EBF6FF");
+              emissiveClone.emissiveIntensity = 0;
             }
             disposables.push(emissiveClone);
             child.material = emissiveClone;
@@ -1200,7 +1212,36 @@ function RealCarModel({
       }
     }
 
-    // 2. Hood Carbon Ghost X-Ray opacity transition (1.0 closed <-> 0.14 open)
+    // 2. Engine-Synced White Xenon Headlight & Quad Red Taillight GLB Emitter Updates
+    const engineOn = state !== "OFF";
+    let xenonTarget = 0;
+    if (engineOn) {
+      lightOnElapsedRef.current += dt;
+      xenonTarget = evaluateXenonHidRamp(lightOnElapsedRef.current).intensity;
+      tailEmitterLevelRef.current = Math.min(
+        1,
+        tailEmitterLevelRef.current + dt / 0.25
+      );
+    } else {
+      lightOnElapsedRef.current = 0;
+      xenonTarget = 0;
+      tailEmitterLevelRef.current = Math.max(
+        0,
+        tailEmitterLevelRef.current - dt / 0.22
+      );
+    }
+
+    const prevXenon = xenonEmitterLevelRef.current;
+    xenonEmitterLevelRef.current = THREE.MathUtils.lerp(
+      xenonEmitterLevelRef.current,
+      xenonTarget,
+      1 - Math.exp(-(engineOn ? 24 : 12) * dt)
+    );
+    if (!engineOn && xenonEmitterLevelRef.current < 0.005) {
+      xenonEmitterLevelRef.current = 0;
+    }
+
+    // 3. Hood Carbon Ghost X-Ray opacity transition (1.0 closed <-> 0.14 open)
     const group = assemblyRef.current;
     if (!group) return;
 
@@ -1211,22 +1252,41 @@ function RealCarModel({
       1 - Math.exp(-6.5 * dt)
     );
 
-    if (Math.abs(nextOpacity - hoodOpacityRef.current) < 0.0005) return;
-    hoodOpacityRef.current = nextOpacity;
+    const hoodChanged = Math.abs(nextOpacity - hoodOpacityRef.current) >= 0.0005;
+    const lightsChanged =
+      Math.abs(xenonEmitterLevelRef.current - prevXenon) >= 0.001 ||
+      (engineOn && tailEmitterLevelRef.current <= 1.0) ||
+      (!engineOn && tailEmitterLevelRef.current > 0);
 
-    const isGhost = nextOpacity < 0.985;
+    if (!hoodChanged && !lightsChanged) return;
+    if (hoodChanged) {
+      hoodOpacityRef.current = nextOpacity;
+    }
+
+    const isGhost = hoodOpacityRef.current < 0.985;
 
     group.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const mat of mats) {
-        if (mat && mat.name === "nismo_hood_ghost") {
-          mat.opacity = nextOpacity;
+        if (!mat) continue;
+        if (hoodChanged && mat.name === "nismo_hood_ghost") {
+          mat.opacity = hoodOpacityRef.current;
           if (mat.transparent !== isGhost) {
             mat.transparent = isGhost;
             mat.depthWrite = !isGhost;
             mat.needsUpdate = true;
           }
+        } else if (
+          mat instanceof THREE.MeshStandardMaterial &&
+          mat.name === "nismo_headlight_emitter"
+        ) {
+          mat.emissiveIntensity = xenonEmitterLevelRef.current * 4.0;
+        } else if (
+          mat instanceof THREE.MeshStandardMaterial &&
+          mat.name === "nismo_taillight_emitter"
+        ) {
+          mat.emissiveIntensity = tailEmitterLevelRef.current * 3.8;
         }
       }
     });
@@ -1276,6 +1336,9 @@ function RealCarModel({
 
         {/* Volumetric 360° Quad Titanium Exhaust Flame-Throwing, Adaptive Sparks & Bounce Lights */}
         <ExhaustFlames maxSparks={flameSparkCount} quality={flameQuality} />
+
+        {/* Engine-Synced 10000K White Xenon Headlights, Volumetric Cones & Quad-Ring Afterburner Taillights */}
+        <VehicleLights isLowTier={isLowTier} />
       </group>
 
       {/* Layer 1 (y = 0.005, renderOrder = 5): Organic GLSL SDF Red Neon Underglow with 4-wheel occlusion cutouts */}
@@ -1293,6 +1356,7 @@ export default function CarModel({
   isEngineBayVisible = true,
   isCabinLightActive = true,
   showFloorOverlays = true,
+  isLowTier = false,
   flameSparkCount = 60,
   flameQuality = 1.0,
   onDriverEyeDetected,
@@ -1305,6 +1369,7 @@ export default function CarModel({
       isEngineBayVisible={isEngineBayVisible}
       isCabinLightActive={isCabinLightActive}
       showFloorOverlays={showFloorOverlays}
+      isLowTier={isLowTier}
       flameSparkCount={flameSparkCount}
       flameQuality={flameQuality}
       onDriverEyeDetected={onDriverEyeDetected}

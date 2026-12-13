@@ -16,6 +16,7 @@ import {
   createPerforatedAlcantaraTextures,
   createSpeakerGrilleTexture,
 } from "@/utils/proceduralTextures";
+import CockpitRearPack from "./CockpitRearPack";
 
 /**
  * Calibrated Driver Seat Head POV inside the bespoke LHD CockpitInterior (+Z front, +X left):
@@ -103,15 +104,22 @@ interface CockpitGeometries {
   harnessSlotOval: THREE.ExtrudeGeometry;
   harnessStrapCurveL: THREE.TubeGeometry;
   harnessStrapCurveR: THREE.TubeGeometry;
+  lapBeltL: THREE.TubeGeometry;
+  lapBeltR: THREE.TubeGeometry;
+  antiSubStrap: THREE.TubeGeometry;
   camlockBuckleLathe: THREE.LatheGeometry;
   // Door cards, pillars & pedals
   doorCardSculpted: THREE.ExtrudeGeometry;
+  doorUpperBolsterGeo: THREE.ExtrudeGeometry;
+  doorPocketGeo: THREE.ExtrudeGeometry;
   doorStitchCurve: THREE.TubeGeometry;
+  doorStitchCurveLower: THREE.TubeGeometry;
   speakerBezelLathe: THREE.LatheGeometry;
   aPillarL: THREE.TubeGeometry;
   aPillarR: THREE.TubeGeometry;
   bPillarL: THREE.TubeGeometry;
   bPillarR: THREE.TubeGeometry;
+  headlinerShellGeo: THREE.BufferGeometry;
   pedalPlateGeo: THREE.ExtrudeGeometry;
   pedalArmTube: THREE.TubeGeometry;
   dispose: () => void;
@@ -658,10 +666,13 @@ function buildCockpitGeometries(): CockpitGeometries {
     ...bevelCrisp,
   });
 
-  // Curved 4-Point Red Racing Harness Straps hugging the S-curve backrest down to center camlock
+  // Curved 5-Point FIA Red Racing Harness Shoulder Straps:
+  // Wrap around Roll Cage Harness Bar (local y=0.50, z=-0.58 -> world y=0.74, z=-0.60), pass through seat slots & hug S-curve backrest down to camlock
   const makeHarnessStrap = (sideSign: 1 | -1) =>
     makeTube(
       [
+        [sideSign * 0.092, 0.505, -0.58],
+        [sideSign * 0.09, 0.64, -0.45],
         [sideSign * 0.088, 0.73, -0.32],
         [sideSign * 0.088, 0.705, -0.255],
         [sideSign * 0.084, 0.56, -0.215],
@@ -670,13 +681,42 @@ function buildCockpitGeometries(): CockpitGeometries {
         [sideSign * 0.015, 0.215, -0.06],
       ],
       0.016,
-      36,
+      44,
       10
     );
   const harnessStrapCurveL = makeHarnessStrap(1);
   const harnessStrapCurveR = makeHarnessStrap(-1);
 
-  // Machined Cam-Lock Racing Buckle (LatheGeometry, 36 segs)
+  // 5-Point FIA Lap Belts curving from center camlock down to left/right lower seat anchors
+  const makeLapBelt = (sideSign: 1 | -1) =>
+    makeTube(
+      [
+        [sideSign * 0.028, 0.195, -0.052],
+        [sideSign * 0.115, 0.175, -0.075],
+        [sideSign * 0.185, 0.14, -0.11],
+        [sideSign * 0.205, 0.105, -0.145],
+      ],
+      0.015,
+      20,
+      10
+    );
+  const lapBeltL = makeLapBelt(1);
+  const lapBeltR = makeLapBelt(-1);
+
+  // 5th Point Anti-Submarine Strap rising from front-center thigh cushion slot to camlock bottom
+  const antiSubStrap = makeTube(
+    [
+      [0, 0.118, 0.09],
+      [0, 0.145, 0.045],
+      [0, 0.175, -0.01],
+      [0, 0.192, -0.048],
+    ],
+    0.014,
+    18,
+    10
+  );
+
+  // Machined CNC Rotary Cam-Lock Racing Buckle (LatheGeometry, 36 segs)
   const camlockBuckleLathe = new THREE.LatheGeometry(
     [
       new THREE.Vector2(0.036, 0.0),
@@ -688,7 +728,7 @@ function buildCockpitGeometries(): CockpitGeometries {
     36
   );
 
-  // === 7. SCULPTED DOOR CARDS, A/B-PILLARS & DRILLED RACING PEDALS ===
+  // === 7. SCULPTED DOOR CARDS, DOUBLE STITCHING, LOWER POCKET, A/B-PILLARS & PEDALS ===
   const doorShape = new THREE.Shape();
   doorShape.moveTo(-0.58, -0.26);
   doorShape.lineTo(0.58, -0.26);
@@ -704,14 +744,54 @@ function buildCockpitGeometries(): CockpitGeometries {
   doorCardSculpted.translate(0, 0, -0.021);
   doorCardSculpted.rotateY(Math.PI / 2);
 
+  // Upper Sculpted Alcantara Door Bolster (ExtrudeGeometry curved beltline)
+  const doorUpperShape = new THREE.Shape();
+  doorUpperShape.moveTo(-0.55, 0.14);
+  doorUpperShape.lineTo(0.53, 0.15);
+  doorUpperShape.quadraticCurveTo(0.54, 0.24, 0.52, 0.265);
+  doorUpperShape.quadraticCurveTo(0.0, 0.305, -0.54, 0.245);
+  doorUpperShape.closePath();
+  const doorUpperBolsterGeo = new THREE.ExtrudeGeometry(doorUpperShape, {
+    depth: 0.032,
+    ...bevelFine,
+  });
+  doorUpperBolsterGeo.translate(0, 0, -0.016);
+  doorUpperBolsterGeo.rotateY(Math.PI / 2);
+
+  // Sculpted Lower Door Map Pocket Lip (ExtrudeGeometry)
+  const doorPocketShape = new THREE.Shape();
+  doorPocketShape.moveTo(-0.34, -0.245);
+  doorPocketShape.lineTo(0.18, -0.245);
+  doorPocketShape.quadraticCurveTo(0.22, -0.19, 0.16, -0.145);
+  doorPocketShape.quadraticCurveTo(-0.08, -0.135, -0.34, -0.16);
+  doorPocketShape.closePath();
+  const doorPocketGeo = new THREE.ExtrudeGeometry(doorPocketShape, {
+    depth: 0.034,
+    ...bevelFine,
+  });
+  doorPocketGeo.translate(0, 0, -0.017);
+  doorPocketGeo.rotateY(Math.PI / 2);
+
+  // Double Red Contrast Stitching Lines Along Upper Door Alcantara Bolster
   const doorStitchCurve = makeTube(
     [
-      [0, 0.17, 0.52],
-      [0, 0.2, 0.15],
-      [0, 0.195, -0.2],
-      [0, 0.16, -0.52],
+      [0, 0.175, 0.52],
+      [0, 0.205, 0.15],
+      [0, 0.2, -0.2],
+      [0, 0.165, -0.52],
     ],
-    0.0045,
+    0.004,
+    32,
+    10
+  );
+  const doorStitchCurveLower = makeTube(
+    [
+      [0, 0.158, 0.52],
+      [0, 0.188, 0.15],
+      [0, 0.183, -0.2],
+      [0, 0.148, -0.52],
+    ],
+    0.0036,
     32,
     10
   );
@@ -768,6 +848,55 @@ function buildCockpitGeometries(): CockpitGeometries {
     20,
     14
   );
+
+  // Sculpted Vaulted Alcantara Headliner Dome hugging inside R35 roof & A/B/C pillars (zero exterior poke-through)
+  const headlinerShellGeo = (() => {
+    const segX = 18;
+    const segZ = 18;
+    const zFront = 0.24;
+    const zRear = -0.98;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+
+    for (let iz = 0; iz <= segZ; iz++) {
+      const vz = iz / segZ; // 0 = front windshield header, 1 = rear glass header
+      const z = THREE.MathUtils.lerp(zFront, zRear, vz);
+      // Width tapers slightly toward front windshield & rear fastback
+      const halfW = 0.585 - 0.045 * Math.pow((vz - 0.45) * 2, 2);
+      // Longitudinal roof arch closely tracking measured GLB roof underside (1.15 -> 1.225 -> 1.135)
+      const centerY = 1.142 + Math.sin(vz * Math.PI) * 0.082;
+
+      for (let ix = 0; ix <= segX; ix++) {
+        const ux = ix / segX;
+        const sx = (ux - 0.5) * 2; // -1..+1
+        const x = sx * halfW;
+        // Lateral dome curvature tucking down smoothly into top of A/B/C pillar rails
+        const y = centerY - Math.pow(Math.abs(sx), 2.15) * 0.052;
+
+        positions.push(x, y, z);
+        uvs.push(ux * 3, vz * 4);
+      }
+    }
+
+    const row = segX + 1;
+    for (let iz = 0; iz < segZ; iz++) {
+      for (let ix = 0; ix < segX; ix++) {
+        const a = iz * row + ix;
+        const b = a + 1;
+        const c = a + row;
+        const d = c + 1;
+        indices.push(a, b, c, b, d, c);
+      }
+    }
+
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    g.setIndex(indices);
+    g.computeVertexNormals();
+    return g;
+  })();
 
   // Drilled Aluminum Racing Pedal Plate (ExtrudeGeometry with 6 circular grip cutouts)
   const pedalShape = new THREE.Shape();
@@ -854,14 +983,21 @@ function buildCockpitGeometries(): CockpitGeometries {
     harnessSlotOval,
     harnessStrapCurveL,
     harnessStrapCurveR,
+    lapBeltL,
+    lapBeltR,
+    antiSubStrap,
     camlockBuckleLathe,
     doorCardSculpted,
+    doorUpperBolsterGeo,
+    doorPocketGeo,
     doorStitchCurve,
+    doorStitchCurveLower,
     speakerBezelLathe,
     aPillarL,
     aPillarR,
     bPillarL,
     bPillarR,
+    headlinerShellGeo,
     pedalPlateGeo,
     pedalArmTube,
   ];
@@ -910,14 +1046,21 @@ function buildCockpitGeometries(): CockpitGeometries {
     harnessSlotOval,
     harnessStrapCurveL,
     harnessStrapCurveR,
+    lapBeltL,
+    lapBeltR,
+    antiSubStrap,
     camlockBuckleLathe,
     doorCardSculpted,
+    doorUpperBolsterGeo,
+    doorPocketGeo,
     doorStitchCurve,
+    doorStitchCurveLower,
     speakerBezelLathe,
     aPillarL,
     aPillarR,
     bPillarL,
     bPillarR,
+    headlinerShellGeo,
     pedalPlateGeo,
     pedalArmTube,
     dispose: () => {
@@ -1076,7 +1219,7 @@ function AnatomicalBucketSeat({
         />
       ))}
 
-      {/* Curved 4-Point Red Racing Harness Shoulder Belts Hugging S-Curve Backrest */}
+      {/* 5-Point FIA Red Racing Harness: Shoulder Straps wrapped to Roll Cage Harness Bar + Lap Belts + Anti-Sub Strap */}
       <mesh
         geometry={geos.harnessStrapCurveL}
         scale={[1.45, 1, 0.42]}
@@ -1087,30 +1230,100 @@ function AnatomicalBucketSeat({
         scale={[1.45, 1, 0.42]}
         material={mats.beltRed}
       />
+      <mesh
+        geometry={geos.lapBeltL}
+        scale={[1, 0.55, 1.25]}
+        material={mats.beltRed}
+      />
+      <mesh
+        geometry={geos.lapBeltR}
+        scale={[1, 0.55, 1.25]}
+        material={mats.beltRed}
+      />
+      <mesh
+        geometry={geos.antiSubStrap}
+        scale={[1.5, 1, 0.45]}
+        material={mats.beltRed}
+      />
 
-      {/* Brushed-Titanium Harness Adjuster Buckles on Chest Straps */}
-      {[-0.082, 0.082].map((ax) => (
+      {/* Recessed Anti-Submarine Pass-Through Bezel in Front Center Cushion */}
+      <RoundedBox
+        args={[0.064, 0.012, 0.036]}
+        radius={0.004}
+        smoothness={3}
+        position={[0, 0.148, 0.088]}
+        rotation={[-0.12, 0, 0]}
+        material={mats.gunmetal}
+      />
+
+      {/* Padded Racing Shoulder Pads with Crisp White-Red NISMO Accent Stripes */}
+      {[-0.086, 0.086].map((sx) => (
+        <group
+          key={`shoulder-pad-${sx}`}
+          position={[sx, 0.585, -0.214]}
+          rotation={[-0.25, 0, 0]}
+        >
+          <RoundedBox
+            args={[0.062, 0.145, 0.022]}
+            radius={0.008}
+            smoothness={3}
+            material={mats.alcantara}
+          />
+          {/* White + Red Racing Accent Bars on Shoulder Pad */}
+          <RoundedBox
+            args={[0.044, 0.012, 0.004]}
+            radius={0.0015}
+            smoothness={2}
+            position={[0, 0.025, 0.011]}
+            material={mats.chrome}
+          />
+          <RoundedBox
+            args={[0.044, 0.014, 0.004]}
+            radius={0.0015}
+            smoothness={2}
+            position={[0, -0.002, 0.011]}
+            material={mats.nismoRed}
+          />
+        </group>
+      ))}
+
+      {/* Brushed-Titanium Harness Adjuster Buckles below Shoulder Pads */}
+      {[-0.076, 0.076].map((ax) => (
         <RoundedBox
           key={`adj-${ax}`}
           args={[0.056, 0.022, 0.012]}
           radius={0.004}
           smoothness={3}
-          position={[ax, 0.55, -0.205]}
+          position={[ax, 0.43, -0.175]}
           rotation={[-0.26, 0, 0]}
           material={mats.brushedTitanium}
         />
       ))}
 
-      {/* Central Machined Cam-Lock Racing Buckle (LatheGeometry) */}
+      {/* Central CNC Rotary Cam-Lock Racing Buckle (LatheGeometry + Anodized Red Release Lever) */}
       <group position={[0, 0.205, -0.05]} rotation={[0.45, 0, 0]}>
         <mesh
           rotation={[Math.PI / 2, 0, 0]}
           geometry={geos.camlockBuckleLathe}
           material={mats.brushedTitanium}
         />
-        <mesh position={[0, 0, 0.018]} rotation={[Math.PI / 2, 0, 0]} material={mats.nismoRed}>
-          <cylinderGeometry args={[0.019, 0.019, 0.005, 28]} />
+        {/* Anodized Red Rotary Release Center Cap */}
+        <mesh
+          position={[0, 0, 0.018]}
+          rotation={[Math.PI / 2, 0, 0]}
+          material={mats.nismoRed}
+        >
+          <cylinderGeometry args={[0.019, 0.019, 0.006, 28]} />
         </mesh>
+        {/* Rotary Release Thumb Lever */}
+        <RoundedBox
+          args={[0.046, 0.012, 0.008]}
+          radius={0.003}
+          smoothness={3}
+          position={[0, 0, 0.021]}
+          rotation={[0, 0, 0.28]}
+          material={mats.nismoRed}
+        />
       </group>
     </group>
   );
@@ -1505,17 +1718,17 @@ export default function CockpitInterior({
 
       {/* === FLOORPAN, REAR BULKHEAD & A/B-PILLARS === */}
       <RoundedBox
-        args={[1.44, 0.036, 1.62]}
+        args={[1.44, 0.036, 1.88]}
         radius={0.012}
         smoothness={4}
-        position={[0, 0.235, -0.06]}
+        position={[0, 0.235, -0.18]}
         material={mats.alcantara}
       />
       <RoundedBox
-        args={[1.38, 0.72, 0.065]}
+        args={[1.38, 0.76, 0.065]}
         radius={0.025}
         smoothness={4}
-        position={[0, 0.58, -0.82]}
+        position={[0, 0.58, -1.04]}
         material={mats.alcantara}
       />
 
@@ -1525,64 +1738,202 @@ export default function CockpitInterior({
       <mesh geometry={geos.bPillarL} material={mats.alcantara} />
       <mesh geometry={geos.bPillarR} material={mats.alcantara} />
 
-      {/* Satin Gunmetal Rear Harness Bar */}
-      <mesh
-        position={[0, 0.74, -0.71]}
-        rotation={[0, 0, Math.PI / 2]}
-        material={mats.gunmetal}
-      >
-        <cylinderGeometry args={[0.022, 0.022, 1.34, 24]} />
-      </mesh>
+      {/* === 1B. SCULPTED ALCANTARA HEADLINER, SUN VISORS, REARVIEW MIRROR & MAP-LIGHT CONSOLE === */}
+      <group name="sculpted-alcantara-headliner">
+        {/* Vaulted Dark Charcoal Alcantara Ceiling Dome (DoubleSide, zero garage light leak) */}
+        <mesh geometry={geos.headlinerShellGeo}>
+          <meshStandardMaterial
+            color="#0A0B0E"
+            normalMap={mats.alcantara.normalMap}
+            normalScale={mats.alcantara.normalScale}
+            roughnessMap={mats.alcantara.roughnessMap}
+            roughness={0.9}
+            metalness={0.03}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
 
-      {/* === 8. SCULPTED DOOR CARDS (LEFT & RIGHT) + SPEAKERS + ARMRESTS === */}
+        {/* Pair of Folded Alcantara Sun Visors at Top Windshield Header */}
+        {[0.295, -0.295].map((vx) => (
+          <group
+            key={`sun-visor-${vx}`}
+            position={[vx, 1.138, 0.145]}
+            rotation={[0.32, 0, vx > 0 ? -0.04 : 0.04]}
+          >
+            <RoundedBox
+              args={[0.31, 0.018, 0.115]}
+              radius={0.008}
+              smoothness={3}
+              material={mats.alcantara}
+            />
+            {/* Pivot Clip */}
+            <mesh
+              position={[vx > 0 ? -0.145 : 0.145, 0.012, 0.03]}
+              material={mats.gunmetal}
+            >
+              <cylinderGeometry args={[0.007, 0.007, 0.022, 12]} />
+            </mesh>
+          </group>
+        ))}
+
+        {/* Overhead Map-Light Console Bezel with 2 Tactile Map-Light Buttons */}
+        <group position={[0, 1.178, 0.02]} rotation={[0.14, 0, 0]}>
+          <RoundedBox
+            args={[0.165, 0.022, 0.135]}
+            radius={0.009}
+            smoothness={4}
+            material={mats.gunmetal}
+          />
+          {[-0.036, 0.036].map((mx, idx) => (
+            <group key={`map-btn-${idx}`} position={[mx, -0.012, 0.018]}>
+              <RoundedBox
+                args={[0.036, 0.006, 0.028]}
+                radius={0.002}
+                smoothness={2}
+                material={mats.brushedTitanium}
+              />
+            </group>
+          ))}
+        </group>
+
+        {/* Suspended Interior Rearview Mirror with Reflective Mirror Glass */}
+        <group position={[0, 1.072, 0.215]}>
+          {/* Windshield Mounting Stalk */}
+          <mesh position={[0, 0.045, 0.022]} rotation={[0.45, 0, 0]} material={mats.gunmetal}>
+            <cylinderGeometry args={[0.007, 0.009, 0.088, 12]} />
+          </mesh>
+          {/* Aerodynamic Mirror Housing */}
+          <RoundedBox
+            args={[0.195, 0.056, 0.024]}
+            radius={0.01}
+            smoothness={4}
+            rotation={[0.06, 0, 0]}
+            material={mats.gunmetal}
+          />
+          {/* Thin Reflective Mirror Face (faces rearward toward driver eyes) */}
+          <mesh position={[0, 0, -0.0125]} rotation={[0.06, Math.PI, 0]}>
+            <planeGeometry args={[0.178, 0.044]} />
+            <meshPhysicalMaterial
+              color="#c8d6e8"
+              metalness={0.98}
+              roughness={0.04}
+              clearcoat={1.0}
+              envMapIntensity={2.0}
+            />
+          </mesh>
+        </group>
+      </group>
+
+      {/* Track-Spec Rear Cabin Pack: NISMO Red Half Roll Cage, Twin NOS System & Dual 12" Subwoofers + Red Neon Pulse */}
+      <CockpitRearPack isCabinLightActive={isCabinLightActive} />
+
+      {/* === 8. UPGRADED 3D SCULPTED DOOR PANELS (LEFT & RIGHT) === */}
       {[0.715, -0.715].map((doorX) => {
         const inward = doorX > 0 ? -1 : 1;
         return (
           <group key={`door-card-${doorX}`} position={[doorX, 0.54, 0.06]}>
-            {/* Sculpted ExtrudeGeometry leather door panel */}
+            {/* Sculpted ExtrudeGeometry Leather Door Card Base */}
             <mesh geometry={geos.doorCardSculpted} material={mats.leather} />
 
-            {/* Curved Carbon Fiber Upper Door Trim Inlay */}
-            <RoundedBox
-              args={[0.022, 0.075, 0.88]}
-              radius={0.008}
-              smoothness={4}
-              position={[inward * 0.026, 0.125, 0.04]}
-              material={mats.carbon}
-            />
-
-            {/* Contoured Leather Armrest Pad with Red Contrast Stitch Tube */}
-            <RoundedBox
-              args={[0.064, 0.072, 0.74]}
-              radius={0.024}
-              smoothness={4}
-              position={[inward * 0.042, -0.045, 0.04]}
+            {/* Sculpted Upper Dark Alcantara Bolster (ExtrudeGeometry) */}
+            <mesh
+              position={[inward * 0.016, 0, 0]}
+              geometry={geos.doorUpperBolsterGeo}
               material={mats.alcantara}
             />
+
+            {/* Double Red Contrast Stitching Along Upper Alcantara Beltline */}
             <mesh
-              position={[inward * 0.032, 0, 0]}
+              position={[inward * 0.034, 0, 0]}
               geometry={geos.doorStitchCurve}
               material={mats.redStitch}
             />
+            <mesh
+              position={[inward * 0.035, 0, 0]}
+              geometry={geos.doorStitchCurveLower}
+              material={mats.redStitch}
+            />
 
-            {/* Recessed Brushed-Titanium Door Pull Handle */}
-            <group position={[inward * 0.028, 0.13, 0.25]}>
+            {/* Recessed Mid-Panel 2x2 Twill Carbon Fiber Insert */}
+            <RoundedBox
+              args={[0.024, 0.11, 0.88]}
+              radius={0.008}
+              smoothness={4}
+              position={[inward * 0.026, 0.082, 0.04]}
+              material={mats.carbon}
+            />
+
+            {/* Ergonomic Padded Contoured Armrest + Angled Elbow Bolster */}
+            <RoundedBox
+              args={[0.068, 0.072, 0.74]}
+              radius={0.024}
+              smoothness={4}
+              position={[inward * 0.044, -0.045, 0.02]}
+              material={mats.alcantara}
+            />
+
+            {/* Power Window Switch Cluster on Armrest Front with 2 Glowing Micro Red LEDs */}
+            <group position={[inward * 0.048, -0.004, 0.22]}>
               <RoundedBox
-                args={[0.02, 0.044, 0.13]}
+                args={[0.042, 0.014, 0.115]}
+                radius={0.005}
+                smoothness={3}
+                material={mats.gunmetal}
+              />
+              {[-0.024, 0.024].map((wz, wIdx) => (
+                <group key={`win-sw-${wIdx}`} position={[0, 0.009, wz]}>
+                  <RoundedBox
+                    args={[0.018, 0.01, 0.026]}
+                    radius={0.003}
+                    smoothness={2}
+                    material={mats.brushedTitanium}
+                  />
+                  {/* Glowing Micro Red Window Switch LED */}
+                  <mesh position={[0, 0.006, 0]}>
+                    <sphereGeometry args={[0.0028, 10, 10]} />
+                    <meshStandardMaterial
+                      color="#FF0022"
+                      emissive="#FF0022"
+                      emissiveIntensity={3.2}
+                      toneMapped={false}
+                    />
+                  </mesh>
+                </group>
+              ))}
+            </group>
+
+            {/* Recessed Brushed-Titanium Door Pull Handle inside Dark Bezel Pocket */}
+            <group position={[inward * 0.028, 0.128, 0.25]}>
+              <RoundedBox
+                args={[0.022, 0.048, 0.135]}
                 radius={0.008}
                 smoothness={4}
                 material={mats.gunmetal}
               />
               <RoundedBox
-                args={[0.016, 0.018, 0.095]}
+                args={[0.014, 0.036, 0.112]}
+                radius={0.005}
+                smoothness={3}
+                position={[inward * 0.005, 0, 0]}
+                material={mats.alcantara}
+              />
+              <RoundedBox
+                args={[0.014, 0.016, 0.095]}
                 radius={0.006}
                 smoothness={4}
-                position={[inward * 0.008, 0, 0]}
+                position={[inward * 0.012, 0, 0]}
                 material={mats.brushedTitanium}
               />
             </group>
 
-            {/* Circular Perforated Speaker Grille + Lathe Gunmetal Bezel */}
+            {/* Sculpted Lower Door Map Pocket (ExtrudeGeometry) */}
+            <mesh
+              position={[inward * 0.024, 0, 0]}
+              geometry={geos.doorPocketGeo}
+              material={mats.leather}
+            />
+
+            {/* Circular Perforated Metallic Speaker Grille + Lathe Gunmetal Bezel */}
             <group
               position={[inward * 0.028, -0.15, 0.34]}
               rotation={[0, inward > 0 ? Math.PI / 2 : -Math.PI / 2, 0]}

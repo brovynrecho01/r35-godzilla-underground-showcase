@@ -2079,3 +2079,167 @@ export function createTakumiPlaqueTexture(): THREE.CanvasTexture {
   tex.needsUpdate = true;
   return tex;
 }
+
+/**
+ * High-Resolution Metallic NOS Cobalt Blue Bottle Label Texture (512x512):
+ * Displays crisp "N2O // NITROUS SYSTEM" racing graphics, diagonal stripes, and technical pressure stencil.
+ */
+export function createNosBottleLabelTexture(): THREE.CanvasTexture {
+  const w = 512;
+  const h = 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+
+  if (ctx) {
+    // Rich Cobalt Blue metallic base (#0047FF)
+    const bg = ctx.createLinearGradient(0, 0, w, 0);
+    bg.addColorStop(0, "#0030b8");
+    bg.addColorStop(0.5, "#0047FF");
+    bg.addColorStop(1, "#0030b8");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle metallic horizontal micro-sheen
+    ctx.fillStyle = "rgba(255,255,255,0.06)";
+    ctx.fillRect(0, 128, w, 256);
+
+    // Dark carbon-black graphic wrap band across center
+    ctx.fillStyle = "#080b14";
+    ctx.fillRect(0, 156, w, 198);
+
+    // Sharp crimson & silver top/bottom racing borders
+    ctx.fillStyle = "#E60026";
+    ctx.fillRect(0, 152, w, 7);
+    ctx.fillRect(0, 351, w, 7);
+
+    ctx.fillStyle = "#dce6f7";
+    ctx.fillRect(0, 162, w, 2);
+    ctx.fillRect(0, 346, w, 2);
+
+    // Diagonal motorsport speed slashes
+    ctx.save();
+    ctx.fillStyle = "rgba(0, 120, 255, 0.22)";
+    for (let sx = -40; sx < w + 80; sx += 44) {
+      ctx.beginPath();
+      ctx.moveTo(sx, 164);
+      ctx.lineTo(sx + 16, 164);
+      ctx.lineTo(sx - 18, 346);
+      ctx.lineTo(sx - 34, 346);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Primary "N2O" Hero Graphic
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "italic 900 78px sans-serif";
+    ctx.fillText("N2O", w / 2, 224);
+
+    // Red divider bar
+    ctx.fillStyle = "#E60026";
+    ctx.fillRect(w / 2 - 120, 266, 240, 4);
+
+    // Subtitle: "NITROUS SYSTEM"
+    ctx.fillStyle = "#E6F0FF";
+    ctx.font = "bold 24px monospace";
+    ctx.fillText("NITROUS SYSTEM", w / 2, 296);
+
+    // Micro racing spec stencil
+    ctx.fillStyle = "#94A3B8";
+    ctx.font = "bold 14px monospace";
+    ctx.fillText("10 LB // DOT-3AL // 1800 PSI MAX", w / 2, 326);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Sharp Analog NOS Bottle Pressure Gauge Dial (256x256):
+ * 0–1500 PSI scale, green optimal pressure band (900–1100 PSI), red warning zone, needle at ~1050 PSI.
+ */
+export function createNosPsiGaugeTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const half = size / 2;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+
+  if (ctx) {
+    ctx.fillStyle = "#080a0f";
+    ctx.fillRect(0, 0, size, size);
+
+    // Outer white ring
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(half, half, 114, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Optimal green arc (900–1100 PSI)
+    ctx.strokeStyle = "#00e676";
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(half, half, 96, Math.PI * 1.62, Math.PI * 1.94);
+    ctx.stroke();
+
+    // Red over-pressure arc (1200–1500 PSI)
+    ctx.strokeStyle = "#ff1e38";
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(half, half, 96, Math.PI * 1.96, Math.PI * 2.25);
+    ctx.stroke();
+
+    // Tick marks (0..1500 PSI across 270 deg)
+    for (let i = 0; i <= 15; i++) {
+      const a = Math.PI * 0.75 + (i / 15) * Math.PI * 1.5;
+      const isMajor = i % 3 === 0;
+      const r0 = isMajor ? 74 : 84;
+      const r1 = 102;
+      ctx.strokeStyle = i >= 12 ? "#ff2a44" : "#f1f5f9";
+      ctx.lineWidth = isMajor ? 4 : 2;
+      ctx.beginPath();
+      ctx.moveTo(half + Math.cos(a) * r0, half + Math.sin(a) * r0);
+      ctx.lineTo(half + Math.cos(a) * r1, half + Math.sin(a) * r1);
+      ctx.stroke();
+    }
+
+    // Center label
+    ctx.fillStyle = "#00B4FF";
+    ctx.font = "bold 20px monospace";
+    ctx.textAlign = "center";
+    ctx.fillText("N2O", half, half + 44);
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "bold 14px monospace";
+    ctx.fillText("PSI", half, half + 64);
+
+    // Glowing red needle pointing to ~1,050 PSI (ready pressure)
+    const needleAngle = Math.PI * 0.75 + (1050 / 1500) * Math.PI * 1.5;
+    ctx.strokeStyle = "#ff1e38";
+    ctx.lineWidth = 6;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(half - Math.cos(needleAngle) * 18, half - Math.sin(needleAngle) * 18);
+    ctx.lineTo(half + Math.cos(needleAngle) * 86, half + Math.sin(needleAngle) * 86);
+    ctx.stroke();
+
+    // Center cap
+    ctx.fillStyle = "#e2e8f0";
+    ctx.beginPath();
+    ctx.arc(half, half, 12, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
