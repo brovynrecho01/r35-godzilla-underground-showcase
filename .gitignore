@@ -39,3 +39,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# raw uncompressed 3D source models (keep repo & deploys lean)
+raw-models/

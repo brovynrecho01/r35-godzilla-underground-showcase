@@ -1,26 +1,102 @@
 @import "tailwindcss";
 
+/* Optional local authentic Need for Speed font — drop public/fonts/nfs.ttf to activate automatically */
+@font-face {
+  font-family: "NFSFont";
+  src: url("/fonts/nfs.ttf") format("truetype");
+  font-weight: 700 900;
+  font-style: italic;
+  font-display: swap;
+}
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg-void: #050608;
+  --surface-tactical: #07080B;
+  --nismo-red: #E60026;
+  --nfs-white: #FFFFFF;
+  --nfs-gray: #9CA3AF;
+  --nismo-gold: #E5A93B;
+  --neon-cyan: #00F0FF;
+  --text-primary: #FFFFFF;
+  --text-muted: #9CA3AF;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-bg-void: var(--bg-void);
+  --color-surface-tactical: var(--surface-tactical);
+  --color-nismo-red: var(--nismo-red);
+  --color-nfs-white: var(--nfs-white);
+  --color-nfs-gray: var(--nfs-gray);
+  --color-nismo-gold: var(--nismo-gold);
+  --color-neon-cyan: var(--neon-cyan);
+  --color-text-primary: var(--text-primary);
+  --color-text-muted: var(--text-muted);
+
+  --font-display: "NFSFont", var(--font-barlow-condensed), sans-serif;
+  --font-subhead: var(--font-oxanium), sans-serif;
+  --font-mono: var(--font-share-tech-mono), monospace;
+  --font-sans: var(--font-plus-jakarta-sans), var(--font-oxanium), sans-serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
+html,
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--bg-void);
+  color: var(--nfs-white);
+  font-family: var(--font-plus-jakarta-sans), sans-serif;
+  overflow-x: hidden;
+}
+
+@layer components {
+  /* Frameless Need for Speed Display Headline — aggressive slant, tight tracking, crisp shadow */
+  .nfs-headline {
+    font-family: "NFSFont", var(--font-barlow-condensed), sans-serif;
+    font-style: italic;
+    font-weight: 900;
+    text-transform: uppercase;
+    letter-spacing: -0.02em;
+    line-height: 0.94;
+    transform: skewX(-6deg);
+    transform-origin: left center;
+    text-shadow:
+      0 3px 22px rgba(0, 0, 0, 0.96),
+      0 1px 4px rgba(0, 0, 0, 0.98);
+  }
+
+  /* Frameless readability shadow for editorial HUD copy floating over raw 3D space */
+  .nfs-text-shadow {
+    text-shadow:
+      0 2px 16px rgba(0, 0, 0, 0.96),
+      0 1px 3px rgba(0, 0, 0, 0.98);
+  }
+
+  /* Brief 120ms chromatic RGB split flash triggered when kinetic headline locks */
+  .nfs-glitch-flash {
+    text-shadow:
+      -4px 0 rgba(230, 0, 38, 0.95),
+      4px 0 rgba(0, 240, 255, 0.9),
+      0 3px 20px rgba(0, 0, 0, 0.95) !important;
+  }
+
+  /* Sharp solid skewed NFS racing accent block — zero blur, zero rounded corners */
+  .nfs-skew-block {
+    transform: skewX(-12deg);
+  }
+
+  .nfs-unskew {
+    transform: skewX(12deg);
+  }
+
+  /* Solid opaque Garage Telemetry / Tuning Menu tactical panel (NO glassmorphism) */
+  .nfs-tactical-panel {
+    background-color: var(--surface-tactical);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    clip-path: polygon(
+      0 0,
+      calc(100% - 20px) 0,
+      100% 20px,
+      100% 100%,
+      20px 100%,
+      0 calc(100% - 20px)
+    );
+  }
 }

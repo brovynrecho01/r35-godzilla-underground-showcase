@@ -1,0 +1,6 @@
+# Exclude heavy raw 3D source assets from Vercel deployments
+raw-models/
+.git
+.gitignore
+*.log
+npm-debug.log*
