@@ -24,13 +24,14 @@ const POP_SLAPBACK_FEEDBACK = 0.22;
 const AMBIENCE_OFF_GAIN = 0.06;
 const AMBIENCE_RUNNING_GAIN = 0.025;
 const AMBIENCE_DUCK_RAMP_SEC = 0.4;
-const START_GAIN = 0.95;
-const IDLE_GAIN = 1.15;
-const IDLE_HOLD_DUCK_GAIN = 0.14;
-const REV_GAIN = 1.0;
+const START_GAIN = 1.05;
+const IDLE_GAIN = 2.05;
+const IDLE_HOLD_DUCK_GAIN = 0.22;
+const REV_GAIN = 1.05;
 const REV_ATTACK_SEC = 0.08;
-const REV_RELEASE_SEC = 0.22;
-const CROSSFADE_SEC = 0.8;
+const REV_RELEASE_SEC = 0.26;
+const IDLE_RESTORE_SEC = 0.18;
+const CROSSFADE_SEC = 1.1;
 const STOP_FADE_SEC = 0.35;
 
 /**
@@ -97,11 +98,14 @@ class GtrAudioEngine {
   private startTransitionTimer: ReturnType<typeof setTimeout> | null = null;
   private revReleaseCleanupTimer: ReturnType<typeof setTimeout> | null = null;
   private popSchedulerTimer: ReturnType<typeof setTimeout> | null = null;
+  private trailingPopTimers: ReturnType<typeof setTimeout>[] = [];
   private stopCleanupTimer: ReturnType<typeof setTimeout> | null = null;
 
   private engineStartTimestampSec = 0;
   private revStartTimestampSec = 0;
   private revDurationSec = 7.4;
+  private oneRevLoopSec = 2.4;
+  private trailingTailActive = false;
   private lastPopPipe = -1;
 
   private constructor() {}
@@ -170,6 +174,24 @@ class GtrAudioEngine {
 
   public getIsRevHolding(): boolean {
     return this.isRevHolding;
+  }
+
+  /**
+   * True once the user has held the throttle past 1 full rev loop cycle.
+   */
+  public isRevHoldingAfterFirstLoop(): boolean {
+    if (!this.isRevHolding || !this.ctx) return false;
+    return this.ctx.currentTime - this.revStartTimestampSec >= this.oneRevLoopSec;
+  }
+
+  /**
+   * True whenever exhaust pops & matching muffler flames are allowed to fire:
+   * - While holding past 1 full rev loop cycle
+   * - During the smooth trailing overrun crackle tail right after releasing the rev pedal
+   */
+  public isExhaustPopActive(): boolean {
+    if (this.state === "OFF") return false;
+    return this.isRevHoldingAfterFirstLoop() || this.trailingTailActive;
   }
 
   public getMuted(): boolean {
@@ -416,8 +438,17 @@ class GtrAudioEngine {
     }
   }
 
+  private clearTrailingPops(): void {
+    for (const timer of this.trailingPopTimers) {
+      clearTimeout(timer);
+    }
+    this.trailingPopTimers = [];
+    this.trailingTailActive = false;
+  }
+
   private clearTimers(): void {
     this.clearPopScheduler();
+    this.clearTrailingPops();
     if (this.startTransitionTimer) {
       clearTimeout(this.startTransitionTimer);
       this.startTransitionTimer = null;
@@ -477,16 +508,21 @@ class GtrAudioEngine {
     startSrc.connect(startGain);
     startGain.connect(this.engineBus);
 
-    // 2. Schedule gtr-idle-loop.mp3 to crossfade in 0.8s before start clip ends
+    // 2. Schedule gtr-idle-loop.mp3 to crossfade in smoothly 1.1s before start clip ends (zero silent gap)
     const crossfadeStart = now + Math.max(0.25, startBuf.duration - CROSSFADE_SEC);
     const crossfadeEnd = crossfadeStart + CROSSFADE_SEC;
 
     startGain.gain.setValueAtTime(START_GAIN, crossfadeStart);
     startGain.gain.linearRampToValueAtTime(0.0, crossfadeEnd);
 
+    const idleLoopStart = Math.min(0.08, idleBuf.duration * 0.05);
+    const idleLoopEnd = Math.max(idleLoopStart + 0.5, idleBuf.duration - 0.12);
+
     const idleSrc = this.ctx.createBufferSource();
     idleSrc.buffer = idleBuf;
     idleSrc.loop = true;
+    idleSrc.loopStart = idleLoopStart;
+    idleSrc.loopEnd = idleLoopEnd;
     const idleGain = this.ctx.createGain();
     idleGain.gain.setValueAtTime(0.0, crossfadeStart);
     idleGain.gain.linearRampToValueAtTime(IDLE_GAIN, crossfadeEnd);
@@ -494,7 +530,7 @@ class GtrAudioEngine {
     idleGain.connect(this.engineBus);
 
     startSrc.start(now);
-    idleSrc.start(crossfadeStart);
+    idleSrc.start(crossfadeStart, idleLoopStart);
 
     this.startSource = startSrc;
     this.startGainNode = startGain;
@@ -563,14 +599,23 @@ class GtrAudioEngine {
    *  c) Underground Concrete Slapback: Routed via popBusGain (1.45) -> 30% 0.058s DelayNode (feedback 0.22) -> Compressor
    * Always pairs `setValueAtTime` before `exponentialRampToValueAtTime` and emits 1:1 `onExhaustPop`.
    */
-  private triggerExhaustPopSound(): void {
-    if (!this.isRevHolding || !this.ctx || !this.popBusGain || !this.noiseBuffer) {
+  private triggerExhaustPopSound(intensityOverride?: number): void {
+    if (
+      this.state === "OFF" ||
+      (!this.isRevHolding && !this.trailingTailActive) ||
+      !this.ctx ||
+      !this.popBusGain ||
+      !this.noiseBuffer
+    ) {
       return;
     }
 
     const ctx = this.ctx;
     const now = ctx.currentTime;
-    const intensity = 0.76 + Math.random() * 0.24;
+    const intensity =
+      intensityOverride !== undefined
+        ? Math.max(0.35, Math.min(1.0, intensityOverride))
+        : 0.76 + Math.random() * 0.24;
 
     // Select quad titanium pipe avoiding immediate duplicate
     let pipeIndex = Math.floor(Math.random() * 4);
@@ -643,18 +688,58 @@ class GtrAudioEngine {
   }
 
   /**
+   * Schedules diminishing trailing overrun exhaust pops seamlessly tailing a released rev
+   * while the loud idle loop glides cleanly back in.
+   */
+  private scheduleTrailingOverrunPops(completedFirstLoop: boolean): void {
+    this.clearTrailingPops();
+    if (this.state === "OFF") return;
+
+    const pattern = completedFirstLoop
+      ? [
+          { delayMs: 90, strength: 0.96 },
+          { delayMs: 240, strength: 0.84 },
+          { delayMs: 430, strength: 0.72 },
+          { delayMs: 670, strength: 0.56 },
+        ]
+      : [
+          { delayMs: 110, strength: 0.9 },
+          { delayMs: 280, strength: 0.74 },
+          { delayMs: 480, strength: 0.55 },
+        ];
+
+    this.trailingTailActive = true;
+
+    for (const step of pattern) {
+      const timer = setTimeout(() => {
+        if (this.state === "OFF" || this.isRevHolding) return;
+        this.triggerExhaustPopSound(step.strength);
+      }, step.delayMs);
+      this.trailingPopTimers.push(timer);
+    }
+
+    // Close trailing window cleanly ~220ms after final pop so flames extinguish completely at idle
+    const endDelay = pattern[pattern.length - 1].delayMs + 220;
+    const endTimer = setTimeout(() => {
+      this.trailingTailActive = false;
+      this.trailingPopTimers = [];
+    }, endDelay);
+    this.trailingPopTimers.push(endTimer);
+  }
+
+  /**
    * Starts seamless Hold-to-Rev loop (15%–62% peak high-RPM slice of gtr-rev-burst.mp3)
-   * with 0.08s attack, ducks idle loop to 0.12, and launches the blended exhaust pop synth.
+   * with 0.08s attack, ducks idle loop, and triggers blended exhaust pops right after 1 full rev loop cycle.
    * Active ONLY when engine is already running (`IDLE` or `REVVING`).
    */
   public async startRevHold(): Promise<void> {
     if (this.state !== "IDLE" && this.state !== "REVVING") return;
     if (this.isRevHolding) return;
 
+    this.clearTrailingPops();
     this.setRevHolding(true);
 
     await this.ensureReady();
-    // Guard in case user already released pedal while AudioContext was resuming
     if (!this.isRevHolding || !this.ctx || !this.engineBus || !this.buffers.rev) {
       return;
     }
@@ -671,7 +756,6 @@ class GtrAudioEngine {
       this.revReleaseCleanupTimer = null;
     }
 
-    // Smoothly stop any residual fading rev source
     if (this.revSource && this.revGainNode) {
       const oldSrc = this.revSource;
       const oldGain = this.revGainNode;
@@ -683,7 +767,8 @@ class GtrAudioEngine {
 
     // Seamless high-RPM peak loop slice: 15% to 62% of gtr-rev-burst.mp3
     const loopStart = revBuf.duration * 0.15;
-    const loopEnd = Math.max(loopStart + 0.4, revBuf.duration * 0.62);
+    const loopEnd = Math.max(loopStart + 0.45, revBuf.duration * 0.62);
+    const oneLoopSec = loopEnd - loopStart;
 
     const revSrc = this.ctx.createBufferSource();
     revSrc.buffer = revBuf;
@@ -703,8 +788,9 @@ class GtrAudioEngine {
     this.revGainNode = revGain;
     this.revStartTimestampSec = now;
     this.revDurationSec = revBuf.duration;
+    this.oneRevLoopSec = oneLoopSec;
 
-    // Duck idle loop smoothly down to 0.12 while holding throttle
+    // Duck idle loop smoothly while holding throttle
     if (this.idleGainNode) {
       this.idleGainNode.gain.cancelScheduledValues(now);
       this.idleGainNode.gain.setValueAtTime(this.idleGainNode.gain.value, now);
@@ -716,16 +802,22 @@ class GtrAudioEngine {
 
     this.setState("REVVING");
 
-    // Kick off blended staccato exhaust pop scheduler (first pop arrives ~110ms into hold)
-    this.scheduleNextExhaustPop(110);
+    // Begin staccato exhaust pops right after 1 full rev loop cycle completes
+    this.scheduleNextExhaustPop(Math.round(oneLoopSec * 1000));
   }
 
   /**
-   * Immediately halts exhaust pops, fades out rev loop over 0.22s, and restores idle loop to 0.75.
+   * Releases throttle smoothly:
+   * - Stops hold pop scheduler and launches diminishing trailing overrun pops behind the fading rev
+   * - Fades rev loop out over 0.26s while immediately gliding loud idle loop (2.05) back in over 0.18s (zero silent gap)
    */
   public stopRevHold(): void {
     this.clearPopScheduler();
     if (!this.isRevHolding) return;
+
+    const heldSec = this.ctx
+      ? Math.max(0, this.ctx.currentTime - this.revStartTimestampSec)
+      : 0;
     this.setRevHolding(false);
 
     if (!this.ctx) {
@@ -737,7 +829,7 @@ class GtrAudioEngine {
 
     const now = this.ctx.currentTime;
 
-    // Smooth 0.22s fade-out of rev loop
+    // Smooth overlapping fade-out of rev loop (0.26s)
     if (this.revSource && this.revGainNode) {
       const dyingSrc = this.revSource;
       const dyingGain = this.revGainNode;
@@ -756,14 +848,19 @@ class GtrAudioEngine {
       }, REV_RELEASE_SEC * 1000 + 45);
     }
 
-    // Restore idle loop smoothly back to normal 0.75
+    // Immediately crossfade loud continuous idle loop back in (0.18s) so ZERO silent gap occurs
     if (this.idleGainNode && this.state !== "OFF") {
       this.idleGainNode.gain.cancelScheduledValues(now);
       this.idleGainNode.gain.setValueAtTime(this.idleGainNode.gain.value, now);
       this.idleGainNode.gain.linearRampToValueAtTime(
         IDLE_GAIN,
-        now + REV_RELEASE_SEC + 0.04
+        now + IDLE_RESTORE_SEC
       );
+    }
+
+    // Fire smooth trailing overrun exhaust pops + matching muffler flames tailing the released rev
+    if (this.state !== "OFF" && heldSec >= 0.25) {
+      this.scheduleTrailingOverrunPops(heldSec >= this.oneRevLoopSec * 0.75);
     }
 
     if (this.state === "REVVING") {

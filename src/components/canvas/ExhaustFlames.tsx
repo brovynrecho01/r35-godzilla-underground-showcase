@@ -687,11 +687,11 @@ export default function ExhaustFlames({
     }
   }, [sparkOrange]);
 
-  // Subscribe 1:1 to GtrAudioEngine exhaust pop impulses (fires ONLY while pedal is held)
+  // Subscribe 1:1 to GtrAudioEngine exhaust pop impulses (fires after 1st rev loop cycle & during smooth trailing overrun)
   useEffect(() => {
     const unsubscribe = gtrAudioEngine.subscribeExhaustPop(
       (pipeIndex, intensity) => {
-        if (!gtrAudioEngine.getIsRevHolding()) return;
+        if (!gtrAudioEngine.isExhaustPopActive()) return;
         const safeIdx = Math.max(0, Math.min(3, pipeIndex));
         pipePopImpulseRef.current[safeIdx] = Math.max(
           pipePopImpulseRef.current[safeIdx],
@@ -731,10 +731,11 @@ export default function ExhaustFlames({
   useFrame(({ clock }, delta) => {
     const dt = Math.min(delta, 0.05);
     const t = clock.elapsedTime;
-    const isHolding = gtrAudioEngine.getIsRevHolding();
+    const isPopWindowActive = gtrAudioEngine.isExhaustPopActive();
+    const isHoldingAfterLoop = gtrAudioEngine.isRevHoldingAfterFirstLoop();
 
     const telemetry = telemetryRef.current;
-    const liveEnergy = isHolding
+    const liveEnergy = isPopWindowActive
       ? Math.max(telemetry.audioEnergy, gtrAudioEngine.getAudioEnergy())
       : 0;
 
@@ -778,9 +779,9 @@ export default function ExhaustFlames({
       }
     };
 
-    // Drain 1:1 audio-triggered spark bursts (only while holding)
+    // Drain 1:1 audio-triggered spark bursts (active after 1st rev loop & during trailing overrun tail)
     if (pendingSparkPipesRef.current.length > 0) {
-      if (isHolding) {
+      if (isPopWindowActive) {
         for (const ev of pendingSparkPipesRef.current) {
           spawnSparkBurst(ev.pipeIndex, 5 + Math.round(ev.strength * 4), 1.2);
         }
@@ -788,35 +789,39 @@ export default function ExhaustFlames({
       pendingSparkPipesRef.current.length = 0;
     }
 
-    // --- 1. Strict Hold Gate & Staccato Explosive Burst Envelope ---
+    // --- 1. Post-First-Loop & Trailing Overrun Staccato Flame Envelope ---
     let leftBankPower = 0;
     let rightBankPower = 0;
 
     for (let i = 0; i < 4; i++) {
-      if (!isHolding) {
-        // STRICT HOLD GATE: extinguish rapidly to 0.0 in < 0.15s on pedal release
+      if (!isPopWindowActive) {
+        // Extinguish cleanly to 0.0 once trailing overrun finishes (zero flame at idle or during 1st loop)
         pipePop[i] = 0;
         pipeInt[i] = THREE.MathUtils.lerp(
           pipeInt[i],
           0,
-          1 - Math.exp(-34.0 * dt)
+          1 - Math.exp(-32.0 * dt)
         );
         if (pipeInt[i] < 0.012) pipeInt[i] = 0;
 
         pipeLen[i] = THREE.MathUtils.lerp(
           pipeLen[i],
           0.35,
-          1 - Math.exp(-26.0 * dt)
+          1 - Math.exp(-24.0 * dt)
         );
       } else {
         // Crisp staccato pop retraction (~120ms snap-back after each 30ms spike)
-        pipePop[i] = Math.max(0, pipePop[i] - dt * 8.4);
+        pipePop[i] = Math.max(0, pipePop[i] - dt * 8.2);
 
-        // Subtle audio-driven ember flutter at the tips between major staccato blasts
+        // Subtle ember flutter ONLY while still holding past loop 1 (pure discrete pops during trailing tail)
         const seed = calibratedTips[i].seed;
-        const microCrack =
-          Math.max(0, Math.sin(t * 38.0 + seed * 5.3) * Math.cos(t * 21.0 + seed)) *
-          (0.18 + liveEnergy * 0.24);
+        const microCrack = isHoldingAfterLoop
+          ? Math.max(
+              0,
+              Math.sin(t * 38.0 + seed * 5.3) * Math.cos(t * 21.0 + seed)
+            ) *
+            (0.16 + liveEnergy * 0.22)
+          : 0;
 
         const desiredIntensity = Math.min(1.0, Math.max(pipePop[i], microCrack));
 
@@ -832,8 +837,12 @@ export default function ExhaustFlames({
         // Explosive length expansion up to 1.45m on pop peaks, compact nozzle lick between pops
         const targetLength =
           pipePop[i] > 0.15
-            ? THREE.MathUtils.lerp(0.85, 1.45, Math.min(1, pipePop[i] * 0.85 + liveEnergy * 0.25))
-            : 0.36 + microCrack * 0.9;
+            ? THREE.MathUtils.lerp(
+                0.85,
+                1.45,
+                Math.min(1, pipePop[i] * 0.85 + liveEnergy * 0.25)
+              )
+            : 0.34 + microCrack * 0.85;
 
         const lenRate = targetLength > pipeLen[i] ? 68.0 : 15.0;
         pipeLen[i] = THREE.MathUtils.lerp(
