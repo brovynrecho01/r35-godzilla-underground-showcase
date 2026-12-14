@@ -1,5 +1,7 @@
 # GT-R // GODZILLA — R35 Rocket Bunny 3D Underground Showcase
 
+**Live Demo:** https://r35-godzilla-underground-showcase.vercel.app
+
 An interactive real-time WebGL automotive showcase and technical case study built with **Next.js (App Router)**, **TypeScript**, **React Three Fiber**, **Three.js**, **GSAP**, **Lenis**, and the **Web Audio API**.
 
 Engineered around the **Nissan GT-R CBA-R35 ("Godzilla")** fitted with a **TRA Kyoto Rocket Bunny** widebody specification, this project combines scroll-choreographed 3D cinematography, bespoke procedural PBR textures, custom GLSL shaders, real-time acoustic synthesis, and adaptive multi-tier GPU scaling—wrapped in a frameless, high-contrast **Need for Speed** kinetic editorial HUD (zero glassmorphism).

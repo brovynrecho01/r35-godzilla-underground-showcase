@@ -37,6 +37,7 @@ const plusJakartaSans = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://r35-godzilla-underground-showcase.vercel.app"),
   title: "R35 NISMO // Underground Garage 3D Showcase",
   description:
     'Interactive real-time WebGL showcase of the Nissan GT-R CBA-R35 "Godzilla" — hand-assembled VR38DETT 3.8L twin-turbo V6 (600 PS / 652 Nm), TRA Kyoto Rocket Bunny widebody, dry-carbon aero, and live engine telemetry.',
